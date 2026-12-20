@@ -12,21 +12,22 @@
 <!-- ![tokentap demo](docs/demo.gif) -->
 
 ```text
-┌─ tokentap demo · last 7d ───────────────────────────────────────────────────────┐
-│ Total cost    $50.93  (780 requests)                                            │
-│ Total tokens  34.1M  in 2.9M · out 995.3K · cache read 28.3M · cache write 1.9M │
-│ Cache savings $113.06                                                           │
-│ Active agents claude-code, codex, cursor                                        │
-│ Top project   acme-web ($31.39)                                                 │
-└─────────────────────────────────────────────────────────────────────────────────┘
+┌─ tokentap demo · last 7d ─────────────────────────────────────────────────────┐
+│ Total cost    $54.39  (803 requests)                                          │
+│ Total tokens  35.2M  in 3.4M · out 1.0M · cache read 28.9M · cache write 1.9M │
+│ Daily trend   ▂▃█▃▃▆▄  last 7 days                                            │
+│ Cache savings $120.69 (89.5% hit)                                             │
+│ Active agents claude-code, codex, cursor                                      │
+│ Top project   acme-web ($31.39)                                               │
+└───────────────────────────────────────────────────────────────────────────────┘
 
 By agent
 ┌─────────────┬────────┬─────────────────────────┬────────┬─────────────┬──────────┐
 │ Agent       │   Cost │ Share                   │ Tokens │ Cache saved │ Requests │
 ├─────────────┼────────┼─────────────────────────┼────────┼─────────────┼──────────┤
-│ claude-code │ $41.01 │ ████████████▉     80.5% │  26.4M │     $106.89 │      443 │
-│ cursor      │  $5.87 │ █▉                11.5% │   2.8M │       $2.19 │      173 │
-│ codex       │  $4.04 │ █▎                 7.9% │   4.8M │       $3.98 │      164 │
+│ claude-code │ $44.47 │ █████████████▏    81.8% │  27.6M │     $114.52 │      466 │
+│ cursor      │  $5.87 │ █▊                10.8% │   2.8M │       $2.19 │      173 │
+│ codex       │  $4.04 │ █▎                 7.4% │   4.8M │       $3.98 │      164 │
 └─────────────┴────────┴─────────────────────────┴────────┴─────────────┴──────────┘
 ```
 
@@ -45,6 +46,7 @@ You probably use more than one AI coding agent. Each keeps its own logs in its o
 ```sh
 npx @onurdrsn/tokentap        # scan every agent detected on this machine (last 7 days)
 npx @onurdrsn/tokentap demo   # try it with a synthetic dataset; works anywhere, offline
+npx @onurdrsn/tokentap audit  # find wasted spend: missed caching, agent loops, oversized models
 ```
 
 Or install it globally with `npm i -g @onurdrsn/tokentap` (or `pnpm add -g @onurdrsn/tokentap`), then run `tokentap`.
@@ -66,14 +68,22 @@ Missing agents are skipped silently. Corrupted or partial lines are ignored and 
 ## CLI Options
 
 ```text
-tokentap [options]        Scan detected agents
-tokentap demo [options]   Render the dashboard from a synthetic 7-day dataset
+tokentap [report] [options]   Scan detected agents
+tokentap report --html        Write a self-contained HTML dashboard
+tokentap audit [options]      Waste diagnostics and what-if savings
+tokentap card [options]       Write a shareable SVG summary card
+tokentap watch [--budget N]   Live ticker of today's spend with budget alerts
+tokentap mcp                  Read-only MCP server on stdio
+tokentap demo [options]       Synthetic 7-day dataset: demo, demo --audit, demo --html, demo --card
 
 --since <window>   24h, 7d, 30d, 2w, all                 (default: 7d)
---by <dimension>   agent, project, model, day            (default: agent)
+--by <dimension>   agent, project, model, day            (default: agent; project if only one agent)
 --agent <names>    claude-code,cursor,codex,copilot,aider (comma-separated)
 --format <fmt>     table, json, markdown                 (default: table)
 --top <n>          most expensive sessions to list       (default: 5)
+--html | --card | --audit   alternative views (see below)
+-o, --output <f>   output file for --html / card
+--budget <usd>     alert threshold for watch
 --verbose          show skipped files, malformed lines and checked paths
 -h, --help         show help
 -v, --version      show version
@@ -89,6 +99,80 @@ tokentap --since all --format json > usage.json
 ```
 
 Colors follow [`NO_COLOR`](https://no-color.org/) and are turned off automatically when output is piped. Set `FORCE_COLOR=1` to force them on.
+
+## Waste audit (`tokentap audit`)
+
+```sh
+tokentap audit --since 30d                # table
+tokentap audit --format markdown          # paste into an issue
+tokentap demo --audit                     # see it on synthetic data
+```
+
+- **Cache efficiency (0–100):** the share of prompt tokens served from cache. Sessions scoring below 50 are listed, along with the USD lost compared with an 80% hit rate.
+- **Agent loops:** 4 or more consecutive turns in which the prompt keeps growing (at least 1.5× overall) while each turn produces under 300 output tokens. This usually means an agent re-reading its context without making progress.
+- **What-if model savings:** routine turns (≤ 2K output tokens) on a flagship model such as Opus, o3, GPT-4.1, GPT-5 or Gemini 2.5 Pro, re-priced on the matching mid-tier model (Sonnet, GPT-4.1-mini, GPT-5-mini, Gemini 2.5 Flash).
+
+The three estimates can overlap, so treat their total as an upper bound.
+
+## HTML dashboard (`tokentap report --html`)
+
+```sh
+tokentap report --html --since 30d                    # -> ./tokentap-report.html
+tokentap demo --html --output /tmp/tokentap-demo.html
+```
+
+This writes a single dark-mode HTML file. It contains a GitHub-style daily spend heatmap, cost charts by agent, project and model, the top 5 sessions and the audit findings, all as inline SVG. The file uses no JavaScript, CDN links, web fonts or other external resources, and a strict Content-Security-Policy blocks any network request. You can email it, attach it or open it offline.
+
+## Live watch and budget alerts (`tokentap watch`)
+
+```sh
+tokentap watch --budget 5     # alert when today's or the current session's spend passes $5
+```
+
+This shows a live ticker with the current session's cost and tokens, today's total, the burn rate over the last 60 minutes, and today's cache savings. It updates within moments of each new agent turn. When the budget is exceeded it shows a red banner and rings the terminal bell once per crossing. Press Ctrl+C to exit cleanly.
+
+## Shareable SVG card (`tokentap card`)
+
+```sh
+tokentap card --since 7d                       # -> ./tokentap-card.svg
+tokentap demo --card --output docs/card.svg
+```
+
+This writes a dark, README-ready card showing the period, total spend, total tokens, cache savings, top agent, top project and a cost breakdown by agent. Every string is XML-escaped and the card references no external resources. Embed it with `![tokentap](docs/card.svg)`.
+
+## MCP server (`tokentap mcp`)
+
+tokentap can run as a local, read-only [MCP](https://modelcontextprotocol.io) server over stdio, so your agent can answer questions like "what did I spend this week?". It has no dependencies and makes no network calls. It returns usage metadata only, never prompts or code. Logs go to stderr only.
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `get_usage_summary` | `since` (default `7d`), `by` (`agent`/`project`/`model`/`day`) | totals, breakdown, top sessions |
+| `get_audit_report` | `since` | cache score, loops, what-if savings |
+| `get_top_projects` | `since`, `limit` (1–50, default 5) | most expensive projects |
+
+Claude Code:
+
+```sh
+claude mcp add tokentap -- npx -y @onurdrsn/tokentap mcp
+```
+
+Cursor (`~/.cursor/mcp.json`) and other clients that use the `mcpServers` format:
+
+```json
+{
+  "mcpServers": {
+    "tokentap": { "command": "npx", "args": ["-y", "@onurdrsn/tokentap", "mcp"] }
+  }
+}
+```
+
+Codex CLI (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.tokentap]
+command = "npx"
+args = ["-y", "@onurdrsn/tokentap", "mcp"]
+```
 
 ## How costs are calculated
 
