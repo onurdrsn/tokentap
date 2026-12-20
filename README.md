@@ -174,7 +174,9 @@ tokentap report --html --since 30d                    # -> ./tokentap-report.htm
 tokentap demo --html --output /tmp/tokentap-demo.html
 ```
 
-This writes a single dark-mode HTML file. It contains a GitHub-style daily spend heatmap, cost charts by agent, project and model, the top 5 sessions and the audit findings, all as inline SVG. The file uses no JavaScript, CDN links, web fonts or other external resources, and a strict Content-Security-Policy blocks any network request. You can email it, attach it or open it offline.
+This writes a single dark-mode HTML file. It contains a GitHub-style daily spend heatmap (hover a day for its exact spend), cost charts by agent, project and model, the top 25 sessions and the audit findings. A sticky filter bar narrows sessions and findings live by project, agent or model. The sessions table sorts by cost, tokens or start date, and the findings are split into Missed Caching, Agent Loops and Model Right-Sizing tabs. UUID project names are shortened (`c6300417…3915a`) and the full name shows on hover.
+
+The file is fully self-contained: charts are inline SVG and the interactivity is one small inline script. It loads no CDN links, web fonts or other external resources, and a strict Content-Security-Policy (`default-src 'none'; connect-src 'none'`) blocks any network request. Without JavaScript the page still shows everything, just without filtering. You can email it, attach it or open it offline.
 
 ## Live watch and budget alerts (`tokentap watch`)
 
