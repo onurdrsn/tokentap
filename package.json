@@ -1,0 +1,31 @@
+{
+  "name": "@onurdrsn/tokentap",
+  "version": "0.1.0",
+  "description": "One offline CLI to see how much Claude Code, Cursor, Codex, Copilot & Aider are actually costing you.",
+  "type": "module",
+  "license": "MIT",
+  "author": "onurdrsn",
+  "bin": {
+    "tokentap": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": ["claude-code", "cursor", "codex", "copilot", "aider", "tokens", "cost", "cli", "offline"],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/index.js",
+    "test": "vitest run",
+    "prepublishOnly": "pnpm run typecheck && pnpm run build && pnpm run test"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
