@@ -8,8 +8,9 @@
 ![deps](https://img.shields.io/badge/runtime%20deps-0-blue)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-<!-- 10-second terminal recording goes here, e.g. docs/demo.gif (record with `vhs` or `asciinema` running `npx @onurdrsn/tokentap demo`) -->
-<!-- ![tokentap demo](docs/demo.gif) -->
+![tokentap demo, demo --audit and demo --optimize running in a terminal](docs/demo.svg)
+
+<sub>Real CLI output on synthetic demo data, rendered offline. Try it yourself with `npx @onurdrsn/tokentap demo`. To regenerate the animation, run `pnpm run build && node scripts/gen-demo-svg.mjs`, or `vhs docs/demo.tape` for a GIF.</sub>
 
 ```text
 ┌─ tokentap demo · last 7d ─────────────────────────────────────────────────────┐
@@ -173,6 +174,8 @@ Only names, paths and counts are reported. Rule and skill contents are never pri
 tokentap report --html --since 30d                    # -> ./tokentap-report.html
 tokentap demo --html --output /tmp/tokentap-demo.html
 ```
+
+![tokentap HTML dashboard: summary stats, daily spend heatmap, cost by agent, project and model, sortable sessions table](docs/dashboard.png)
 
 This writes a single dark-mode HTML file. It contains a GitHub-style daily spend heatmap (hover a day for its exact spend), cost charts by agent, project and model, the top 25 sessions and the audit findings. A sticky filter bar narrows sessions and findings live by project, agent or model. The sessions table sorts by cost, tokens or start date, and the findings are split into Missed Caching, Agent Loops and Model Right-Sizing tabs. UUID project names are shortened (`c6300417…3915a`) and the full name shows on hover.
 
