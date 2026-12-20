@@ -128,6 +128,53 @@ export function generateDemoRecords(now: Date = new Date(), seed = 42): UsageRec
       }
     }
   }
+  records.push(...wasteSessions(now, seed));
   records.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   return records;
+}
+
+/**
+ * Two deliberately wasteful sessions so `tokentap demo --audit` has something to find:
+ * a stuck Opus loop (growing prompt, tiny output) and a Sonnet session whose cache never hits.
+ * Uses its own PRNG stream so the rest of the demo stays identical across versions.
+ */
+function wasteSessions(now: Date, seed: number): UsageRecord[] {
+  const rand = mulberry32(seed + 1);
+  const nowMs = now.getTime();
+  const out: UsageRecord[] = [];
+
+  let t = nowMs - 30 * 3_600_000;
+  let prompt = 28_000;
+  for (let i = 0; i < 9; i++) {
+    out.push({
+      agent: 'claude-code',
+      model: 'claude-opus-4-1-20250805',
+      project: 'payments-api',
+      timestamp: new Date(t).toISOString(),
+      inputTokens: 40 + Math.floor(rand() * 60),
+      outputTokens: 30 + Math.floor(rand() * 120),
+      cacheReadTokens: prompt,
+      cacheWriteTokens: 2_000 + Math.floor(rand() * 4_000),
+      sessionId: 'f00d1e55-demo-loop',
+    });
+    prompt = Math.round(prompt * (1.15 + rand() * 0.1));
+    t += (15 + rand() * 30) * 1_000;
+  }
+
+  t = nowMs - 54 * 3_600_000;
+  for (let i = 0; i < 14; i++) {
+    out.push({
+      agent: 'claude-code',
+      model: 'claude-sonnet-4-5-20250929',
+      project: 'ml-pipeline',
+      timestamp: new Date(t).toISOString(),
+      inputTokens: 25_000 + Math.floor(rand() * 20_000),
+      outputTokens: 400 + Math.floor(rand() * 1_500),
+      cacheReadTokens: Math.floor(rand() * 3_000),
+      cacheWriteTokens: 0,
+      sessionId: 'c0ld0ca7-demo-nocache',
+    });
+    t += (40 + rand() * 120) * 1_000;
+  }
+  return out;
 }
