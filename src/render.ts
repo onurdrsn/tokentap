@@ -11,6 +11,8 @@ export interface Report {
   breakdown: GroupRow[];
   sessions: SessionRow[];
   demo?: boolean;
+  /** Daily cost for the trailing 7 days (oldest first), shown as a sparkline. */
+  trend?: number[];
 }
 
 // ---------------------------------------------------------------------------
@@ -83,23 +85,36 @@ export function bar(share: number, width = 20): string {
   return s + ' '.repeat(Math.max(0, width - full - (part ? 1 : 0)));
 }
 
+const SPARKS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'] as const;
+
+/** One-line Unicode sparkline scaled to the series maximum (all-zero -> flat baseline). */
+export function sparkline(values: readonly number[]): string {
+  const max = Math.max(0, ...values.filter((v) => Number.isFinite(v)));
+  return values
+    .map((v) => {
+      if (!(max > 0) || !Number.isFinite(v) || v <= 0) return SPARKS[0];
+      return SPARKS[Math.min(7, Math.max(0, Math.ceil((v / max) * 8) - 1))] ?? SPARKS[0];
+    })
+    .join('');
+}
+
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 export function visibleLength(s: string): number {
   return [...s.replace(ANSI_RE, '')].length;
 }
 
-function pad(s: string, width: number, align: 'left' | 'right'): string {
+export function pad(s: string, width: number, align: 'left' | 'right'): string {
   const fill = ' '.repeat(Math.max(0, width - visibleLength(s)));
   return align === 'right' ? fill + s : s + fill;
 }
 
-function truncate(s: string, max: number): string {
+export function truncate(s: string, max: number): string {
   const chars = [...s];
   return chars.length <= max ? s : chars.slice(0, max - 1).join('') + '…';
 }
 
-type Align = 'left' | 'right';
+export type Align = 'left' | 'right';
 
 /** Unicode box table. */
 export function boxTable(headers: readonly string[], rows: readonly (readonly string[])[], align: readonly Align[], p: Palette): string {
@@ -117,7 +132,7 @@ export function boxTable(headers: readonly string[], rows: readonly (readonly st
   return [line('┌', '┬', '┐'), row(headers, true), line('├', '┼', '┤'), ...rows.map((r) => row(r)), line('└', '┴', '┘')].join('\n');
 }
 
-function box(title: string, lines: readonly string[], p: Palette): string {
+export function box(title: string, lines: readonly string[], p: Palette): string {
   const inner = Math.max(visibleLength(title) + 2, ...lines.map((l) => visibleLength(l)));
   const top = `┌─ ${p.bold(title)} ${'─'.repeat(Math.max(0, inner - visibleLength(title) - 1))}┐`;
   const body = lines.map((l) => `│ ${pad(l, inner, 'left')} │`);
@@ -147,10 +162,13 @@ export function renderTable(report: Report, color: boolean): string {
     `${label('Total tokens')}${p.bold(formatTokens(s.totalTokens))}  ${p.dim(
       `in ${formatTokens(s.inputTokens)} · out ${formatTokens(s.outputTokens)} · cache read ${formatTokens(s.cacheReadTokens)} · cache write ${formatTokens(s.cacheWriteTokens)}`,
     )}`,
-    `${label('Cache savings')}${p.cyan(formatUsd(s.cacheSavedUsd))}`,
+    `${label('Cache savings')}${p.cyan(formatUsd(s.cacheSavedUsd))} ${p.dim(`(${formatPercent(s.cacheHitRatio)} hit)`)}`,
     `${label('Active agents')}${s.activeAgents.length > 0 ? s.activeAgents.join(', ') : '—'}`,
     `${label('Top project')}${s.topProject ? `${p.magenta(s.topProject.name)} ${p.dim(`(${formatUsd(s.topProject.costUsd)})`)}` : '—'}`,
   ];
+  if (report.trend && report.trend.length > 0) {
+    summaryLines.splice(2, 0, `${label('Daily trend')}${p.cyan(sparkline(report.trend))}  ${p.dim(`last ${report.trend.length} days`)}`);
+  }
   const title = `tokentap${report.demo ? ' demo' : ''} · ${report.window}`;
   out.push(box(title, summaryLines, p));
 
@@ -199,36 +217,35 @@ export function renderTable(report: Report, color: boolean): string {
   return out.join('\n') + '\n';
 }
 
-const round = (n: number, d = 6): number => Number(n.toFixed(d));
+export const round = (n: number, d = 6): number => Number(n.toFixed(d));
+
+type Rounded<T> = T & { costUsd: number; cacheSavedUsd: number };
+export function roundTotals<T extends { costUsd: number; cacheSavedUsd: number }>(t: T): Rounded<T> {
+  return { ...t, costUsd: round(t.costUsd), cacheSavedUsd: round(t.cacheSavedUsd) };
+}
+
+/** Plain JSON-ready object for a report (USD rounded to 6 decimals). */
+export function reportToJson(report: Report) {
+  return {
+    tool: 'tokentap' as const,
+    demo: report.demo ?? false,
+    window: report.window,
+    by: report.by,
+    summary: { ...roundTotals(report.summary), cacheHitRatio: round(report.summary.cacheHitRatio, 4) },
+    breakdown: report.breakdown.map((r) => ({ ...roundTotals(r), share: round(r.share, 4) })),
+    topSessions: report.sessions.map((r) => roundTotals(r)),
+  };
+}
 
 export function renderJson(report: Report): string {
-  const totals = <T extends { costUsd: number; cacheSavedUsd: number }>(t: T): T => ({
-    ...t,
-    costUsd: round(t.costUsd),
-    cacheSavedUsd: round(t.cacheSavedUsd),
-  });
-  return (
-    JSON.stringify(
-      {
-        tool: 'tokentap',
-        demo: report.demo ?? false,
-        window: report.window,
-        by: report.by,
-        summary: totals(report.summary),
-        breakdown: report.breakdown.map((r) => ({ ...totals(r), share: round(r.share, 4) })),
-        topSessions: report.sessions.map(totals),
-      },
-      null,
-      2,
-    ) + '\n'
-  );
+  return JSON.stringify(reportToJson(report), null, 2) + '\n';
 }
 
 function mdEscape(s: string): string {
   return s.replace(/\|/g, '\\|');
 }
 
-function mdTable(headers: readonly string[], rows: readonly (readonly string[])[], align: readonly Align[]): string {
+export function mdTable(headers: readonly string[], rows: readonly (readonly string[])[], align: readonly Align[]): string {
   const sep = align.map((a) => (a === 'right' ? '---:' : '---'));
   return [headers, sep, ...rows].map((r) => `| ${r.map(mdEscape).join(' | ')} |`).join('\n');
 }
@@ -243,7 +260,7 @@ export function renderMarkdown(report: Report): string {
       [
         ['Total cost', formatUsd(s.costUsd)],
         ['Total tokens', formatTokens(s.totalTokens)],
-        ['Cache savings', formatUsd(s.cacheSavedUsd)],
+        ['Cache savings', `${formatUsd(s.cacheSavedUsd)} (${formatPercent(s.cacheHitRatio)} hit)`],
         ['Active agents', s.activeAgents.join(', ') || '—'],
         ['Top project', s.topProject ? `${s.topProject.name} (${formatUsd(s.topProject.costUsd)})` : '—'],
       ],

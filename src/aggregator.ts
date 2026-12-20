@@ -16,6 +16,8 @@ export interface Totals {
 }
 
 export interface Summary extends Totals {
+  /** Cache-read share of cacheable prompt tokens: cacheRead / (input + cacheRead), 0..1. */
+  cacheHitRatio: number;
   activeAgents: AgentId[];
   topProject: { name: string; costUsd: number } | null;
   unpricedModels: string[];
@@ -63,6 +65,20 @@ function add(t: Totals, r: UsageRecord): void {
   t.requests += 1;
 }
 
+export function cacheHitRatioOf(t: Pick<Totals, 'inputTokens' | 'cacheReadTokens'>): number {
+  const denom = t.inputTokens + t.cacheReadTokens;
+  return denom > 0 ? t.cacheReadTokens / denom : 0;
+}
+
+/** Cost per UTC day for the `days` days ending on `end`'s day (oldest first; missing days are 0). */
+export function dailyCosts(records: readonly UsageRecord[], end: Date, days = 7): number[] {
+  const byDay = new Map(groupBy(records, 'day').map((r) => [r.key, r.costUsd]));
+  const endDay = Math.floor(end.getTime() / 86_400_000);
+  const out: number[] = [];
+  for (let i = days - 1; i >= 0; i--) out.push(byDay.get(new Date((endDay - i) * 86_400_000).toISOString().slice(0, 10)) ?? 0);
+  return out;
+}
+
 /** UTC calendar day (YYYY-MM-DD) of an ISO timestamp. */
 export function dayKey(timestamp: string): string {
   const t = Date.parse(timestamp);
@@ -98,6 +114,7 @@ export function summarize(records: readonly UsageRecord[]): Summary {
   const top = groupBy(records, 'project')[0];
   return {
     ...totals,
+    cacheHitRatio: cacheHitRatioOf(totals),
     activeAgents: [...agents].sort(),
     topProject: top ? { name: top.key, costUsd: top.costUsd } : null,
     unpricedModels: [...unpriced].sort(),
@@ -131,13 +148,23 @@ export function groupBy(records: readonly UsageRecord[], by: GroupBy): GroupRow[
   return rows;
 }
 
+/** Stable session identity: the agent's session id, or an agent/project/day bucket when absent. */
+export function sessionIdOf(r: UsageRecord): string {
+  return r.sessionId ?? `${r.agent}:${r.project}:${dayKey(r.timestamp)}`;
+}
+
+/** Map key that keeps equal session ids from different agents apart. */
+export function sessionKey(r: UsageRecord): string {
+  return `${r.agent}|${sessionIdOf(r)}`;
+}
+
 /** The `n` most expensive sessions. Records without a session id are bucketed per agent/project/day. */
 export function topSessions(records: readonly UsageRecord[], n: number): SessionRow[] {
   const sessions = new Map<string, SessionRow>();
   const modelCost = new Map<string, Map<string, number>>();
   for (const r of records) {
-    const id = r.sessionId ?? `${r.agent}:${r.project}:${dayKey(r.timestamp)}`;
-    const key = `${r.agent}|${id}`;
+    const id = sessionIdOf(r);
+    const key = sessionKey(r);
     let s = sessions.get(key);
     if (!s) {
       s = { ...emptyTotals(), sessionId: id, agent: r.agent, project: r.project, model: r.model, start: r.timestamp, end: r.timestamp };
