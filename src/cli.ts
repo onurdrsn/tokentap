@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -9,6 +9,7 @@ import { renderCard } from './card.js';
 import { DEMO_FOOTER, generateDemoRecords } from './demo.js';
 import { renderHtmlReport } from './html-report.js';
 import { cachedLoader, serveStdio } from './mcp.js';
+import { DEMO_OPTIMIZE_FOOTER, demoOptimizeReport, renderOptimize, runOptimize } from './optimizer/index.js';
 import { FORMAT_VALUES, render, shouldUseColor, type OutputFormat, type Report } from './render.js';
 import { runWatch } from './watch.js';
 import { AGENT_IDS, type AgentId, type UsageRecord } from './types.js';
@@ -34,9 +35,11 @@ Usage
   tokentap audit [options]      Waste diagnostics: cache efficiency, agent loops, what-if model savings
   tokentap card [options]       Write a shareable SVG summary card (tokentap-card.svg)
   tokentap watch [--budget N]   Live ticker of today's spend; alerts when over budget (USD)
+  tokentap optimize [--cwd p]   Context audit: bloated rule files, unused skills/MCP servers,
+                                missing .claudeignore / LSP (alias: doctor)
   tokentap mcp                  Run a read-only MCP server on stdio (for Claude Code, Cursor, Codex)
-  tokentap demo [options]       Any of the above views from a synthetic 7-day dataset:
-                                demo, demo --audit, demo --html, demo --card
+  tokentap demo [options]       Any of the above views from a synthetic dataset:
+                                demo, demo --audit, demo --html, demo --card, demo --optimize
 
 Options
   --since <window>   Time window: 24h, 7d, 30d, 2w, all            (default: 7d)
@@ -48,6 +51,8 @@ Options
   --html             Write the HTML dashboard instead of printing (report, demo)
   --card             Write the SVG card (demo)
   --audit            Show the waste audit (demo)
+  --optimize         Show the context audit for a synthetic bloated repo (demo)
+  --cwd <path>       Repository to audit with optimize / doctor        (default: .)
   -o, --output <f>   Output file for --html / card
   --budget <usd>     Spend threshold for watch (daily or session)
   --verbose          Show skipped files, malformed lines and checked paths
@@ -76,8 +81,8 @@ function oneOf<T extends string>(value: string, allowed: readonly T[], flag: str
   return found;
 }
 
-export type Command = 'report' | 'demo' | 'audit' | 'card' | 'watch' | 'mcp';
-export const COMMANDS: readonly Command[] = ['report', 'demo', 'audit', 'card', 'watch', 'mcp'];
+export type Command = 'report' | 'demo' | 'audit' | 'card' | 'watch' | 'mcp' | 'optimize' | 'doctor';
+export const COMMANDS: readonly Command[] = ['report', 'demo', 'audit', 'card', 'watch', 'mcp', 'optimize', 'doctor'];
 
 export interface CliOptions {
   command: Command;
@@ -95,6 +100,9 @@ export interface CliOptions {
   html: boolean;
   card: boolean;
   audit: boolean;
+  optimize: boolean;
+  /** Repository to audit with optimize / doctor (unresolved, as given). */
+  cwd: string | undefined;
   output: string | undefined;
   budget: number | undefined;
 }
@@ -118,6 +126,8 @@ export function parseCli(argv: readonly string[], now: Date): CliOptions {
         html: { type: 'boolean', default: false },
         card: { type: 'boolean', default: false },
         audit: { type: 'boolean', default: false },
+        optimize: { type: 'boolean', default: false },
+        cwd: { type: 'string' },
         output: { type: 'string', short: 'o' },
         budget: { type: 'string' },
       },
@@ -149,9 +159,13 @@ export function parseCli(argv: readonly string[], now: Date): CliOptions {
   if (values.html && command !== 'report' && command !== 'demo') throw new UsageError('--html is only valid with "report" or "demo".');
   if (values.card && command !== 'demo') throw new UsageError('--card is only valid with "demo" (use "tokentap card" for your own data).');
   if (values.audit && command !== 'demo') throw new UsageError('--audit is only valid with "demo" (use "tokentap audit" for your own data).');
-  if ([values.html, values.card, values.audit].filter(Boolean).length > 1) {
-    throw new UsageError('Use only one of --html, --card, --audit.');
+  if (values.optimize && command !== 'demo') throw new UsageError('--optimize is only valid with "demo" (use "tokentap optimize" for your own repo).');
+  if ([values.html, values.card, values.audit, values.optimize].filter(Boolean).length > 1) {
+    throw new UsageError('Use only one of --html, --card, --audit, --optimize.');
   }
+  const cwd = values.cwd?.trim();
+  if (cwd !== undefined && command !== 'optimize' && command !== 'doctor') throw new UsageError('--cwd is only valid with "optimize" or "doctor".');
+  if (cwd !== undefined && cwd.length === 0) throw new UsageError('--cwd needs a directory path.');
   const output = values.output?.trim();
   if (output !== undefined && output.length === 0) throw new UsageError('--output needs a file path.');
   if (output !== undefined && !values.html && !values.card && command !== 'card') {
@@ -181,6 +195,8 @@ export function parseCli(argv: readonly string[], now: Date): CliOptions {
     html: values.html,
     card: values.card,
     audit: values.audit,
+    optimize: values.optimize,
+    cwd,
     output,
     budget,
   };
@@ -292,7 +308,32 @@ export async function run(argv: readonly string[], io: CliIO): Promise<number> {
       now: () => io.now ?? new Date(),
       version: readVersion(),
       log: (m) => io.stderr(m + '\n'),
+      home,
+      cwd,
     });
+    return 0;
+  }
+
+  if (opts.optimize) {
+    io.stdout(renderOptimize(demoOptimizeReport(), opts.format, color));
+    if (opts.format === 'table') io.stdout(`\n${DEMO_OPTIMIZE_FOOTER}\n`);
+    return 0;
+  }
+  if (opts.command === 'optimize' || opts.command === 'doctor') {
+    const target = resolve(cwd, opts.cwd ?? '.');
+    let isDir = false;
+    try {
+      isDir = statSync(target).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      io.stderr(`tokentap: --cwd "${maskHome(target, home)}" is not a directory.\n`);
+      return 2;
+    }
+    const report = await runOptimize({ cwd: target, home, log: opts.verbose ? (m) => io.stderr(m + '\n') : undefined });
+    if (opts.verbose) for (const c of report.scan.checked) io.stderr(`[optimize] ${c.found ? 'found  ' : 'missing'} ${c.path}\n`);
+    io.stdout(renderOptimize(report, opts.format, color));
     return 0;
   }
 
