@@ -28,4 +28,12 @@
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   }
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/onurdrsn/tokentap.git"
+  },
+  "homepage": "https://github.com/onurdrsn/tokentap#readme",
+  "bugs": {
+   "url": "https://github.com/onurdrsn/tokentap/issues"
+ }
 }
