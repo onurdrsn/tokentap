@@ -90,11 +90,70 @@ describe('built CLI (subprocess from an empty temp dir)', () => {
   });
 
   it('invalid flags exit 2 with a message', () => {
-    for (const args of [['--by', 'week'], ['--since', 'forever'], ['--format', 'xml'], ['--top', '-1'], ['--agent', 'vim'], ['--nope'], ['scan']]) {
+    for (const args of [
+      ['--by', 'week'],
+      ['--since', 'forever'],
+      ['--format', 'xml'],
+      ['--top', '-1'],
+      ['--agent', 'vim'],
+      ['--nope'],
+      ['scan'],
+      ['report', 'extra'],
+      ['audit', '--html'],
+      ['--card'],
+      ['--audit'],
+      ['demo', '--html', '--card'],
+      ['--output', 'x.html'],
+      ['demo', '--html', '--output', ''],
+      ['--budget', '5'],
+      ['watch', '--budget', 'lots'],
+      ['watch', '--budget', '0'],
+    ]) {
       const res = cli(args);
       expect(res.code, args.join(' ')).toBe(2);
       expect(res.stderr).toMatch(/tokentap: /);
     }
+  });
+
+  it('demo --audit shows waste diagnostics', () => {
+    const { code, stdout } = cli(['demo', '--audit']);
+    expect(code).toBe(0);
+    expect(stdout).toContain('tokentap audit demo');
+    expect(stdout).toContain('Cache efficiency');
+    expect(stdout).toContain('Possible agent loops');
+    expect(stdout.trimEnd().endsWith(FOOTER)).toBe(true);
+    const json = JSON.parse(cli(['demo', '--audit', '--format', 'json']).stdout) as { kind: string };
+    expect(json.kind).toBe('audit');
+  });
+
+  it('demo --html and demo --card write self-contained files (default and custom paths)', () => {
+    const html = cli(['demo', '--html']);
+    expect(html.code).toBe(0);
+    expect(html.stdout).toContain('tokentap-report.html');
+    const htmlText = readFileSync(join(EMPTY, 'tokentap-report.html'), 'utf8');
+    expect(htmlText.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(htmlText).not.toMatch(/https?:\/\//);
+
+    const out = join(EMPTY, 'nested-card.svg');
+    const card = cli(['demo', '--card', '--output', out]);
+    expect(card.code).toBe(0);
+    expect(readFileSync(out, 'utf8')).toContain('<svg');
+    expect(card.stdout).toContain('~/nested-card.svg'); // HOME is EMPTY -> masked
+  });
+
+  it('demo uses smart grouping: by agent for 3 agents, by project for one', () => {
+    expect(cli(['demo']).stdout).toContain('By agent');
+    expect(cli(['demo', '--agent', 'cursor']).stdout).toContain('By project');
+    expect(cli(['demo', '--agent', 'cursor', '--by', 'agent']).stdout).toContain('By agent');
+  });
+
+  it('audit, card, report --html and watch handle a machine with no agents', () => {
+    for (const args of [['audit'], ['card'], ['report', '--html'], ['watch', '--budget', '5']]) {
+      const res = cli(args);
+      expect(res.code, args.join(' ')).toBe(0);
+      expect(res.stdout, args.join(' ')).toMatch(/No AI coding agent log/);
+    }
+    expect(existsSync(join(EMPTY, 'tokentap-card.svg'))).toBe(false);
   });
 
   it('with no agents installed, lists checked paths and suggests demo', () => {
@@ -135,6 +194,24 @@ describe('run() against fixture logs', () => {
       expect(all).not.toContain('SECRET_PROMPT_DO_NOT_PRINT');
       expect(all).not.toContain('SECRET_CODE_DO_NOT_PRINT');
       expect(all).not.toContain(FIXTURE_HOME);
+    }
+  });
+
+  it('audit, card and report --html run on real fixture logs without leaking content', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tokentap-out-'));
+    try {
+      for (const args of [['audit', '--since', '30d'], ['card', '--since', '30d'], ['report', '--html', '--since', '30d']]) {
+        const o = { ...io(), cwd: dir };
+        expect(await run(args, o), args.join(' ')).toBe(0);
+        expect(o.out.join('') + o.err.join('')).not.toContain('SECRET_');
+      }
+      for (const f of ['tokentap-card.svg', 'tokentap-report.html']) {
+        const text = readFileSync(join(dir, f), 'utf8');
+        expect(text).not.toContain('SECRET_');
+        expect(text).not.toContain(FIXTURE_HOME);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
