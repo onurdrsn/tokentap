@@ -1,0 +1,7 @@
+{"type":"user","sessionId":"sess-1","cwd":"/home/u/acme-web","timestamp":"2026-12-01T09:59:00.000Z","message":{"role":"user","content":"SECRET_PROMPT_DO_NOT_PRINT please refactor auth.ts"}}
+{"type":"assistant","sessionId":"sess-1","cwd":"/home/u/acme-web","requestId":"req_1","timestamp":"2026-12-01T10:00:00.000Z","message":{"id":"msg_1","model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"SECRET_CODE_DO_NOT_PRINT"}],"usage":{"input_tokens":100,"output_tokens":200,"cache_read_input_tokens":1000,"cache_creation_input_tokens":500}}}
+{"type":"assistant","sessionId":"sess-1","cwd":"/home/u/acme-web","requestId":"req_1","timestamp":"2026-12-01T10:00:00.000Z","message":{"id":"msg_1","model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"duplicate streamed chunk"}],"usage":{"input_tokens":100,"output_tokens":200,"cache_read_input_tokens":1000,"cache_creation_input_tokens":500}}}
+{"type":"assistant","sessionId":"sess-1","cwd":"/home/u/acme-web","requestId":"req_bro
+not json at all
+{"type":"assistant","sessionId":"sess-1","cwd":"/home/u/acme-web","timestamp":"2026-12-01T10:01:00.000Z","message":{"id":"msg_s","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}
+{"type":"assistant","sessionId":"sess-1","cwd":"/home/u/acme-web","requestId":"req_2","timestamp":"2026-12-02T09:00:00.000Z","message":{"id":"msg_2","model":"claude-opus-4-1-20250805","usage":{"input_tokens":10,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}

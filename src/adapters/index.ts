@@ -6,6 +6,7 @@ import { codex } from './codex.js';
 import { copilot } from './copilot.js';
 import { cursor } from './cursor.js';
 import { anyExists } from './common.js';
+import { maskHomeIn } from '../util/paths.js';
 import type { AgentAdapter } from './types.js';
 
 export type { AgentAdapter } from './types.js';
@@ -98,7 +99,7 @@ export async function collect(options: CollectOptions = {}): Promise<CollectResu
       for (const f of s.value.found) result.checkedPaths.push({ agent: adapter.id, ...f });
       if (s.value.detected) result.detected.push(adapter.id);
     } else {
-      const message = s.reason instanceof Error ? s.reason.message : String(s.reason);
+      const message = maskHomeIn(s.reason instanceof Error ? s.reason.message : String(s.reason), parseOptions.home);
       result.errors.push({ agent: adapter.id, message });
       if (parseOptions.verbose) parseOptions.log(`[${adapter.id}] failed: ${message}`);
     }

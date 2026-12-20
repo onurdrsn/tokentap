@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import type { AgentId, ParseOptions, UsageRecord } from '../types.js';
 import { exists } from '../util/fs.js';
 import { isRecord, isValidTimestamp, num, rec, str, type JsonRecord } from '../util/guards.js';
-import { maskHome } from '../util/paths.js';
+import { maskHomeIn } from '../util/paths.js';
 
 export async function anyExists(paths: readonly string[]): Promise<boolean> {
   const results = await Promise.all(paths.map((p) => exists(p)));
@@ -42,7 +42,7 @@ export function inWindow(timestamp: string, since: Date | undefined): boolean {
 }
 
 export function verboseLog(options: ParseOptions, agent: AgentId, message: string): void {
-  if (options.verbose) options.log(`[${agent}] ${maskHome(message, options.home)}`);
+  if (options.verbose) options.log(`[${agent}] ${maskHomeIn(message, options.home)}`);
 }
 
 /** Splits a comma-separated path-list env var. */

@@ -1,0 +1,1 @@
+{"sessionId":"cop-1","requests":[{"model":"gpt-4o","createdAt":1796472000,"message":{"text":"SECRET_PROMPT_DO_NOT_PRINT"},"usage":{"prompt_tokens":300,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":100}}}]}

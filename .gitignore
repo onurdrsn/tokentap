@@ -1,4 +1,6 @@
+graphify-out/
 node_modules/
 dist/
 coverage/
 *.log
+prompt*.md

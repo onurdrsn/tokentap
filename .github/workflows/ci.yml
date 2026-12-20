@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm run test
+
+      - name: Offline smoke test (demo from an empty directory)
+        run: |
+          cd /tmp
+          node "$GITHUB_WORKSPACE/dist/index.js" demo
+          node "$GITHUB_WORKSPACE/dist/index.js" demo --format json > /dev/null
+          node "$GITHUB_WORKSPACE/dist/index.js" --version
+
+      - name: Smoke test on a machine with no agents installed
+        run: |
+          EMPTY_HOME="$(mktemp -d)"
+          cd "$EMPTY_HOME"
+          HOME="$EMPTY_HOME" node "$GITHUB_WORKSPACE/dist/index.js"

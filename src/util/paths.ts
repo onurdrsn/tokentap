@@ -16,3 +16,10 @@ export function projectName(p: string | undefined): string {
   const base = basename(trimmed.replace(/\\/g, '/'));
   return base.length > 0 ? base : 'unknown';
 }
+
+/** Mask every occurrence of the home directory inside free text (e.g. log messages). */
+export function maskHomeIn(text: string, home: string = homedir()): string {
+  if (!home || home === '/' || home === sep) return text;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`${escaped}(?=[\\\\/\\s"'\`]|$)`, 'g'), '~');
+}
