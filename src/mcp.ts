@@ -1,9 +1,13 @@
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseSince } from './adapters/index.js';
 import { GROUP_BY_VALUES, groupBy, summarize, topSessions, type GroupBy } from './aggregator.js';
 import { auditToJson, buildAudit } from './audit.js';
+import { demoOptimizeReport, optimizeToJson, runOptimize } from './optimizer/index.js';
 import { reportToJson, round, roundTotals } from './render.js';
 import type { UsageRecord } from './types.js';
+import { isDirectory } from './util/fs.js';
 import { isRecord, type JsonRecord } from './util/guards.js';
 
 /**
@@ -48,6 +52,10 @@ export interface McpDeps {
   log: (message: string) => void;
   /** Marks results as synthetic demo data. */
   demo?: boolean;
+  /** Home directory for user-level agent config (default: os.homedir()). */
+  home?: string;
+  /** Directory that relative `cwd` tool arguments resolve against (default: process.cwd()). */
+  cwd?: string;
 }
 
 const SINCE_SCHEMA = {
@@ -94,6 +102,20 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
+  {
+    name: 'get_context_audit',
+    title: 'Context audit',
+    description:
+      'Audits a repository and the local agent config for per-turn context waste: oversized CLAUDE.md/AGENTS.md/rule files, too many or stack-mismatched skills and MCP servers, missing .claudeignore entries and LSP hints. Returns a 0-100 health score, findings and estimated tokens/USD saved. Metadata only (names, paths, counts) — never file contents or secrets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Repository directory to audit (absolute, or relative to the server working directory). Defaults to the server working directory.' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
 ] as const;
 
 type ToolName = (typeof TOOLS)[number]['name'];
@@ -118,7 +140,16 @@ function parseWindow(args: JsonRecord, now: Date): { sinceRaw: string; since: Da
   return { sinceRaw, since, window: sinceRaw === 'all' ? 'all time' : `last ${sinceRaw}` };
 }
 
+async function contextAudit(args: JsonRecord, deps: McpDeps): Promise<JsonRecord> {
+  if (deps.demo) return optimizeToJson(demoOptimizeReport());
+  const base = deps.cwd ?? process.cwd();
+  const cwd = resolve(base, argString(args, 'cwd', base));
+  if (!(await isDirectory(cwd))) throw new ToolInputError('"cwd" must be an existing directory.');
+  return optimizeToJson(await runOptimize({ cwd, home: deps.home ?? homedir() }));
+}
+
 async function callTool(name: ToolName, args: JsonRecord, deps: McpDeps): Promise<JsonRecord> {
+  if (name === 'get_context_audit') return contextAudit(args, deps);
   const now = deps.now();
   const { since, window } = parseWindow(args, now);
   const records = await deps.load(since);

@@ -50,16 +50,27 @@ describe('MCP JSON-RPC handling', () => {
     expect(resultOf(await call(req(3, 'ping')))).toEqual({});
   });
 
-  it('tools/list exposes exactly the three read-only tools', async () => {
+  it('tools/list exposes exactly the four read-only tools', async () => {
     const tools = resultOf(await call(req(4, 'tools/list')))['tools'];
     expect(Array.isArray(tools)).toBe(true);
     const list = Array.isArray(tools) ? tools.filter(isRecord) : [];
-    expect(list.map((t) => t['name'])).toEqual(['get_usage_summary', 'get_audit_report', 'get_top_projects']);
+    expect(list.map((t) => t['name'])).toEqual(['get_usage_summary', 'get_audit_report', 'get_top_projects', 'get_context_audit']);
     for (const t of list) {
       expect(t['inputSchema']).toMatchObject({ type: 'object' });
       expect(t['annotations']).toMatchObject({ readOnlyHint: true });
     }
-    expect(TOOLS).toHaveLength(3);
+    expect(TOOLS).toHaveLength(4);
+  });
+
+  it('get_context_audit returns the context report and rejects a missing cwd', async () => {
+    const demo = resultOf(await call(req(20, 'tools/call', { name: 'get_context_audit', arguments: {} })));
+    expect(demo['isError']).toBe(false);
+    expect(demo['structuredContent']).toMatchObject({ tool: 'tokentap', kind: 'optimize', demo: true });
+    const live: McpDeps = { ...deps(), demo: false, home: FIXTURE_HOME, cwd: FIXTURE_HOME };
+    const bad = resultOf(await call(req(21, 'tools/call', { name: 'get_context_audit', arguments: { cwd: 'does-not-exist' } }), live));
+    expect(bad['isError']).toBe(true);
+    const badType = resultOf(await call(req(22, 'tools/call', { name: 'get_context_audit', arguments: { cwd: 42 } }), live));
+    expect(badType['isError']).toBe(true);
   });
 
   it('get_usage_summary returns structured metadata', async () => {
@@ -154,6 +165,7 @@ describe('tokentap mcp (subprocess over stdio)', () => {
     child.stdin.write(req(3, 'tools/call', { name: 'get_usage_summary', arguments: { since: 'all' } }) + '\n');
     child.stdin.write(req(4, 'tools/call', { name: 'get_top_projects', arguments: { since: 'all', limit: 3 } }) + '\n');
     child.stdin.write(req(5, 'tools/call', { name: 'get_audit_report', arguments: { since: 'all' } }) + '\n');
+    child.stdin.write(req(6, 'tools/call', { name: 'get_context_audit', arguments: {} }) + '\n');
     child.stdin.end();
     expect(await exited).toBe(0);
 
@@ -161,9 +173,10 @@ describe('tokentap mcp (subprocess over stdio)', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l) as { id: number; result?: { protocolVersion?: string; tools?: unknown[]; isError?: boolean; structuredContent?: { summary?: { activeAgents?: string[] } } } });
-    expect(responses.map((r) => r.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(responses.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(responses[0]?.result?.protocolVersion).toBe('2025-06-18');
-    expect(responses[1]?.result?.tools).toHaveLength(3);
+    expect(responses[1]?.result?.tools).toHaveLength(4);
+    expect(responses[5]?.result?.isError).toBe(false);
     expect(responses[2]?.result?.isError).toBe(false);
     expect(responses[2]?.result?.structuredContent?.summary?.activeAgents).toContain('claude-code');
     for (const s of SECRETS) expect(stdout + stderr).not.toContain(s);

@@ -1,6 +1,6 @@
 {
   "name": "@onurdrsn/tokentap",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "One offline CLI to see how much Claude Code, Cursor, Codex, Copilot & Aider are actually costing you.",
   "type": "module",
   "license": "MIT",

@@ -73,15 +73,17 @@ tokentap report --html        Write a self-contained HTML dashboard
 tokentap audit [options]      Waste diagnostics and what-if savings
 tokentap card [options]       Write a shareable SVG summary card
 tokentap watch [--budget N]   Live ticker of today's spend with budget alerts
+tokentap optimize [--cwd p]   Context audit of a repo + agent config (alias: doctor)
 tokentap mcp                  Read-only MCP server on stdio
-tokentap demo [options]       Synthetic 7-day dataset: demo, demo --audit, demo --html, demo --card
+tokentap demo [options]       Synthetic data: demo, demo --audit, demo --html, demo --card, demo --optimize
 
 --since <window>   24h, 7d, 30d, 2w, all                 (default: 7d)
 --by <dimension>   agent, project, model, day            (default: agent; project if only one agent)
 --agent <names>    claude-code,cursor,codex,copilot,aider (comma-separated)
 --format <fmt>     table, json, markdown                 (default: table)
 --top <n>          most expensive sessions to list       (default: 5)
---html | --card | --audit   alternative views (see below)
+--html | --card | --audit | --optimize   alternative views (see below)
+--cwd <path>       repository to audit with optimize / doctor (default: .)
 -o, --output <f>   output file for --html / card
 --budget <usd>     alert threshold for watch
 --verbose          show skipped files, malformed lines and checked paths
@@ -113,6 +115,57 @@ tokentap demo --audit                     # see it on synthetic data
 - **What-if model savings:** routine turns (≤ 2K output tokens) on a flagship model such as Opus, o3, GPT-4.1, GPT-5 or Gemini 2.5 Pro, re-priced on the matching mid-tier model (Sonnet, GPT-4.1-mini, GPT-5-mini, Gemini 2.5 Flash).
 
 The three estimates can overlap, so treat their total as an upper bound.
+
+## Context audit (`tokentap optimize`)
+
+Skills, MCP servers and rule files are loaded on **every turn**, before you type anything. `tokentap optimize` (alias `doctor`) scans the repo and your local agent config, then tells you what to remove and what to add.
+
+```sh
+tokentap optimize                         # audit the current repo
+tokentap doctor --cwd ../api --format markdown
+tokentap demo --optimize                  # see it on a synthetic bloated repo
+```
+
+```text
+┌─ tokentap optimize demo · acme-cli ────────────────────────────────┐
+│ Context health      40/100                                         │
+│ Stack               typescript, CLI (64 source files)              │
+│ Per-turn overhead   ~9,960 tokens (claude-code)                    │
+│                     rules 3,240 · 25 skills · 6 MCP · 1 plugin     │
+│ Monthly cost        $29.88 (50 turns/day, claude-sonnet-5-5 input) │
+│ Potential savings   $11.13/mo (~3,710 tokens/turn)                 │
+└────────────────────────────────────────────────────────────────────┘
+
+Remove / disable
+  ● 8 skills/MCPs don't match this CLI-only repo  −1,920 tok/turn
+    Disable them for this project (or move them to a project that needs them): chrome-devtools, pptx, docx, pdf, figma-to-code, frontend-design, playwright, postgres.
+  ◐ Trim CLAUDE.md (280 lines, ~2,810 tokens)  −1,310 tok/turn
+    Loaded into every turn. Keep it under 150 lines / 1,500 tokens: move reference material into skills or docs the agent opens on demand, and drop rules the linter or tests already enforce.
+  ◐ 25 active skills for claude-code (limit 15)  −480 tok/turn
+    Every skill's description is sent on every turn (~120 tokens each). Uninstall or move rarely used skills out of the skills folders. Savings exclude the 6 already flagged as stack-mismatched.
+  ◐ 6 enabled MCP servers for claude-code (limit 4)
+    Every enabled MCP server ships its tool schemas on every turn (~600 tokens each). Disable servers this project does not use. Savings exclude the 2 already flagged as stack-mismatched.
+
+Add / enable
+  ● Add a .claudeignore
+    Keeps dependencies, build output and lockfiles out of searches and file reads. Add these lines to .claudeignore:
+      node_modules/
+      dist/
+      coverage/
+      pnpm-lock.yaml
+  ○ Enable a language server plugin (typescript-lsp)
+    With an LSP the agent can jump to definitions, find references and see type errors directly instead of re-reading whole files. In Claude Code: /plugin install typescript-lsp.
+  ○ Large repo (64 source files)
+    Use a code-graph indexer so the agent can look up structure instead of reading files; keep CLAUDE.md under 60 lines (now 280).
+```
+
+- **Scanned:** `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md`; skills in `.claude/skills`, `.agents`, `.agent/skills`, `~/.claude/skills`; MCP servers and plugins in `.mcp.json`, `.claude/settings*.json`, `~/.claude/settings.json`, `~/.claude.json` and `.cursor/mcp.json`.
+- **Remove / disable:** rule files over 150 lines or 1,500 tokens, more than 15 skills or 4 MCP servers per agent, and skills/MCP servers that don't fit the stack (e.g. `chrome-devtools` or `pptx` in a backend or CLI-only repo).
+- **Add / enable:** `.claudeignore` / `.cursorignore` lines for `node_modules/`, `dist/` and lockfiles; a language server plugin (e.g. `typescript-lsp`); a code-graph indexer or a CLAUDE.md under 60 lines for repos with more than 30 source files.
+- **Estimates:** bytes ÷ 4 per rule file, ~120 tokens per skill or plugin, ~600 per MCP server. The headline is the agent with the heaviest context. The USD figure assumes 50 turns/day at the Claude Sonnet input price with no cache discount, so it is an upper bound.
+- **Health score:** 100 minus 15 / 8 / 3 per high / medium / low finding.
+
+Only names, paths and counts are reported. Rule and skill contents are never printed, and MCP `env`, `args` and `headers` are never read.
 
 ## HTML dashboard (`tokentap report --html`)
 
@@ -149,6 +202,7 @@ tokentap can run as a local, read-only [MCP](https://modelcontextprotocol.io) se
 | `get_usage_summary` | `since` (default `7d`), `by` (`agent`/`project`/`model`/`day`) | totals, breakdown, top sessions |
 | `get_audit_report` | `since` | cache score, loops, what-if savings |
 | `get_top_projects` | `since`, `limit` (1–50, default 5) | most expensive projects |
+| `get_context_audit` | `cwd` (default: server working directory) | context health score, findings, tokens/USD saved |
 
 Claude Code:
 
@@ -190,6 +244,7 @@ To add or update a price, add one line to `PRICING` in `src/pricing.ts`.
 - **Zero network calls.** No telemetry, no update checks, no price fetching. It works with the network unplugged.
 - **Metadata only.** `tokentap` keeps only token counts, model names, timestamps, session IDs and the project's folder **basename**. It never stores or prints prompts, responses or source code.
 - **Home paths are masked** as `~` everywhere they are printed.
+- **Config is read for names only.** `tokentap optimize` counts lines and bytes of rule files and lists skill, MCP server and plugin names. It never prints file contents or MCP secrets (`env`, `args`, `headers`).
 - **Zero runtime dependencies.** Only Node.js built-ins, so there is very little code to audit.
 
 ## Development
