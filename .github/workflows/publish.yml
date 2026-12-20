@@ -12,7 +12,21 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout@v4 cannot fetch from SHA-256 object-format repos
+      # ("couldn't find remote ref"), so clone with plain git instead.
+      # Refs are passed via env (never interpolated into the script) because
+      # head_ref is attacker-controlled on pull requests.
+      - name: Checkout (git clone, SHA-256 repo)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" \
+            clone --depth=1 --branch "$REF" -- "https://github.com/$REPO.git" "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" log -1 --format='Checked out %H (%s)'
 
       - uses: pnpm/action-setup@v4
         with:
