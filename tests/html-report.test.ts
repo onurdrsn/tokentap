@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { groupBy } from '../src/aggregator.js';
 import { generateDemoRecords } from '../src/demo.js';
-import { barChartSvg, heatLevel, heatmapSvg, renderHtmlReport } from '../src/html-report.js';
+import { barChartSvg, compactLabel, heatLevel, heatmapSvg, renderHtmlReport } from '../src/html-report.js';
 import { escapeHtml } from '../src/util/escape.js';
 import { unbalancedTags } from './helpers/markup.js';
 import { at, rec } from './helpers/records.js';
@@ -19,17 +19,46 @@ describe('renderHtmlReport', () => {
     expect(unbalancedTags(html, true)).toEqual([]);
   });
 
-  it('is fully self-contained: no scripts, external URLs, fonts or imports', () => {
+  it('is fully self-contained: one inline script, no external URLs, fonts or imports', () => {
     expect(html).not.toMatch(/https?:\/\//i);
-    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/\/\/[a-z0-9.-]+\.[a-z]{2,}/i); // protocol-relative URLs
+    expect(html.match(/<script\b[^>]*>/gi)).toEqual(['<script>']); // exactly one, inline, no src
     expect(html).not.toMatch(/<link/i);
     expect(html).not.toMatch(/@import|url\(/i);
-    expect(html).not.toMatch(/\b(?:src|href)=/i);
-    expect(html).toContain("default-src 'none'"); // CSP blocks any network load
+    expect(html).not.toMatch(/\b(?:src|href|action|formaction)=/i);
+    expect(html).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|innerHTML|eval)\b/);
+  });
+
+  it('CSP allows the inline script but blocks every network request', () => {
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("script-src 'unsafe-inline'");
+    expect(csp).not.toMatch(/https?:|\*|data:[^;]*script|'self'/);
+  });
+
+  it('has a sticky filter bar, sortable sessions and tabbed findings', () => {
+    expect(html).toContain('<nav class="filters"');
+    expect(html).toContain('id="q"');
+    expect(html).toContain('data-agent="all" aria-pressed="true">All</button>');
+    expect(html).toContain('data-agent="claude-code"');
+    for (const key of ['cost', 'tokens', 'start']) expect(html).toContain(`data-sort="${key}"`);
+    for (const tab of ['All', 'Missed Caching', 'Agent Loops', 'Model Right-Sizing']) expect(html).toContain(`>${tab} <span>`);
+    expect(html).toMatch(/<div class="usd">\$[\d.,]+ <span>lost<\/span>/);
+    expect(html).toMatch(/<div class="usd">\$[\d.,]+ <span>saved<\/span>/);
+    expect(html).toContain('data-kind="loop"');
+  });
+
+  it('lists up to 25 sessions and hides all but the first 10 behind "Show all"', () => {
+    const rows = html.match(/<tr data-agent=/g) ?? [];
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.length).toBeLessThanOrEqual(25);
+    expect((html.match(/<tr data-agent=[^>]* hidden>/g) ?? []).length).toBe(rows.length - 10);
+    expect(html).toContain(`id="more">Show all ${rows.length}</button>`);
   });
 
   it('contains every section with inline SVG charts', () => {
-    for (const heading of ['Daily spend', 'By agent', 'By project', 'By model', 'Top 5 most expensive sessions', 'Audit findings']) {
+    for (const heading of ['Daily spend', 'By agent', 'By project', 'By model', 'most expensive sessions', 'Audit findings']) {
       expect(html).toContain(heading);
     }
     expect((html.match(/<svg /g) ?? []).length).toBe(4);
@@ -41,10 +70,19 @@ describe('renderHtmlReport', () => {
   it('escapes user-derived strings (XSS)', () => {
     const records = [rec({ timestamp: at(0), project: XSS, model: XSS, sessionId: XSS, inputTokens: 1_000 })];
     const out = renderHtmlReport(records, { window: XSS, now: new Date(at(60)) });
-    expect(out).not.toContain('<script>');
+    expect(out.match(/<script\b[^>]*>/gi)).toEqual(['<script>']); // only our own inline script
+    expect(out).not.toContain('<script>alert');
     expect(out).not.toContain('<img');
+    expect(out).not.toMatch(/(?:data-q|data-agent|title)="[^"]*</); // attribute values stay escaped
     expect(out).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
     expect(unbalancedTags(out, true)).toEqual([]);
+  });
+
+  it('compacts UUID project names and keeps the full value in a tooltip', () => {
+    const uuid = 'c6300417-68a3-4d55-b7c8-d41556b3915a';
+    const out = renderHtmlReport([rec({ timestamp: at(0), project: uuid, inputTokens: 1_000 })], { window: 'all', now: new Date(at(60)) });
+    expect(out).toContain(`<span title="${uuid}">c6300417…3915a</span>`);
+    expect(out).toContain('>c6300417…3915a</text>');
   });
 
   it('renders an empty dataset without crashing', () => {
@@ -69,7 +107,7 @@ describe('charts', () => {
     const cells = (svg.match(/<rect [^>]*><title>/g) ?? []).length;
     // 2026-12-20 is a Sunday: 11 full weeks + 1 day.
     expect(cells).toBe(11 * 7 + 1);
-    expect(svg).toContain('2026-12-20: $');
+    expect(svg).toMatch(/<title>2026-12-20: \$[\d.,]+ spent<\/title>/);
     expect(unbalancedTags(svg)).toEqual([]);
   });
 
@@ -77,6 +115,13 @@ describe('charts', () => {
     const rows = groupBy(generateDemoRecords(NOW), 'model');
     const svg = barChartSvg(rows, 'model', 2);
     expect((svg.match(/<g>/g) ?? []).length).toBe(2);
+  });
+
+  it('compactLabel shortens UUIDs anywhere in a label and truncates long names', () => {
+    expect(compactLabel('c6300417-68a3-4d55-b7c8-d41556b3915a')).toBe('c6300417…3915a');
+    expect(compactLabel('repo-C6300417-68A3-4D55-B7C8-D41556B3915A')).toBe('repo-C6300417…3915A');
+    expect(compactLabel('acme-web')).toBe('acme-web');
+    expect(compactLabel('x'.repeat(40), 10)).toBe(`${'x'.repeat(9)}…`);
   });
 
   it('escapeHtml covers the five XML specials and strips control characters', () => {
